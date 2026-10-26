@@ -77,6 +77,7 @@ const antilinkCommand = require('./commands/antilink');
 const modeCommand = require('./commands/mode');
 const gcsstatusCommand = require('./commands/gcsstatus');
 const pairlistCommand = require('./commands/pairlist');
+const ttsCommand = require('./commands/tts');
 
 // Ensure temp directory exists
 const tempFolder = path.join(__dirname, 'temp');
@@ -274,6 +275,22 @@ async function handleMessages(sock, m) {
                 {
                     const argsText = args.join(' ');
                     await gcsstatusCommand(sock, chatId, senderId, msg, argsText);
+                }
+                break;
+            case 'tts':
+                {
+                    const quoted = msg.message?.extendedTextMessage?.contextInfo?.quotedMessage;
+                    const quotedText = quoted?.conversation || quoted?.extendedTextMessage?.text || '';
+                    let lang = 'en';
+                    let text = args.join(' ').trim();
+
+                    if (args.length > 1 && /^[a-z]{2}(-[a-z]{2})?$/i.test(args[0])) {
+                        lang = args[0].toLowerCase();
+                        text = args.slice(1).join(' ').trim();
+                    }
+
+                    if (!text) text = quotedText;
+                    await ttsCommand(sock, chatId, text, msg, lang);
                 }
                 break;
             case 'help':

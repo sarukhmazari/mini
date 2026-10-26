@@ -19,6 +19,7 @@ async function helpCommand(sock, chatId, message) {
 ┃
 ┃  ◉ .vv / .viewonce [public/private]
 ┃  ◉ .dp [@user / reply]
+┃  ◉ .tts <text / reply>
 ┃  ◉ ❤️ Secret View-Once Grab
 ┃
 ┗━━━━━━━━━━━━━━━━━━━━━━

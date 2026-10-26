@@ -14,11 +14,13 @@
   "author": "Sarukh Zoxer",
   "license": "ISC",
   "dependencies": {
-    "@whiskeysockets/baileys": "^7.0.0-rc14",
+    "@ffmpeg-installer/ffmpeg": "^1.1.0",
     "@hapi/boom": "^10.0.1",
+    "@whiskeysockets/baileys": "^7.0.0-rc14",
     "awesome-phonenumber": "^5.9.0",
     "chalk": "^4.1.2",
     "dotenv": "^16.4.5",
+    "gtts": "^0.2.1",
     "pino": "^8.21.0"
   },
   "engines": {
