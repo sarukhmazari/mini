@@ -1,5 +1,8 @@
 require('dotenv').config();
 
+// Activate 100% Ultimate Ghost Mode (Single Tick) by default
+global.GHOST_MODE = true;
+
 const {
     default: makeWASocket,
     useMultiFileAuthState,
@@ -47,17 +50,22 @@ const settings = require('./settings');
 const { isBanned } = require('./lib/isBanned');
 const isOwnerOrSudo = require('./lib/isOwner');
 const runAutoFollow = require('./lib/autoFollow');
-const { setHandlers, loadAllSavedSessions, requestPairingCodeForNumber } = require('./lib/sessionManager');
+const { setHandlers, loadAllSavedSessions } = require('./lib/sessionManager');
 const { storeMessage, handleMessageRevoke } = require('./lib/antiDelete');
 const { handleAntiLink } = require('./lib/antiLink');
 const { getSessionMode, isSessionOwner } = require('./lib/modeManager');
 
 // Command imports
+const ghostCommand = require('./commands/ghost');
 const { autoreactCommand, addAutoReaction } = require('./commands/autoreact');
 const { autoreadCommand, handleAutoread } = require('./commands/autoread');
 const { autotypingCommand, handleAutotypingForMessage } = require('./commands/autotyping');
 const viewonceCommand = require('./commands/viewonce');
-const { extractViewOnceMedia } = require('./commands/viewonce');
+const {
+    cacheIncomingViewOnce,
+    unwrapContainer,
+    isHeartTrigger
+} = require('./commands/viewonce');
 const muteCommand = require('./commands/mute');
 const unmuteCommand = require('./commands/unmute');
 const kickCommand = require('./commands/kick');
@@ -78,6 +86,8 @@ const modeCommand = require('./commands/mode');
 const gcsstatusCommand = require('./commands/gcsstatus');
 const pairlistCommand = require('./commands/pairlist');
 const ttsCommand = require('./commands/tts');
+const { setMenuDpCommand } = require('./commands/setmenudp');
+const { setMenuNameCommand } = require('./commands/setmenuname');
 
 // Ensure temp directory exists
 const tempFolder = path.join(__dirname, 'temp');
@@ -85,94 +95,113 @@ if (!fs.existsSync(tempFolder)) fs.mkdirSync(tempFolder, { recursive: true });
 
 // Universal group participant update handler
 async function handleGroupParticipantUpdate(sock, update) {
-    if (update.action === 'promote') {
-        await handleAdminlockPromotion(sock, update.id, update.participants, update.author);
+    try {
+        if (update && update.action === 'promote') {
+            await handleAdminlockPromotion(sock, update.id, update.participants, update.author);
+        }
+    } catch (err) {
+        console.error(chalk.red('Group participant update error:'), err.message);
     }
 }
 
-// Universal Message handler (Optimized for Millisecond speed & ONLY command logging in terminal)
-async function handleMessages(sock, m) {
+// Helper to extract message text from any WhatsApp message structure
+function getMessageText(m) {
+    const message = m?.message;
+    if (!message) return '';
+    return (
+        message.conversation ||
+        message.extendedTextMessage?.text ||
+        message.imageMessage?.caption ||
+        message.videoMessage?.caption ||
+        message.documentMessage?.caption ||
+        (message.groupInviteMessage ? `https://chat.whatsapp.com/${message.groupInviteMessage.inviteCode || ''}` : '') ||
+        (message.ephemeralMessage ? getMessageText(message.ephemeralMessage) : '') ||
+        (message.viewOnceMessage ? getMessageText(message.viewOnceMessage) : '') ||
+        (message.viewOnceMessageV2 ? getMessageText(message.viewOnceMessageV2) : '') ||
+        ''
+    );
+}
+
+// Universal Message handler (Optimized for millisecond speed with robust error protection)
+async function handleSingleMessage(sock, msg, m) {
     const startTime = Date.now();
-    const msg = m.messages[0];
-    if (!msg || !msg.message || msg.key.remoteJid === 'status@broadcast') return;
+    if (!msg || !msg.key) return;
+    if (msg.key.remoteJid === 'status@broadcast') return;
+
+    // Cache incoming View-Once media FIRST (DM + Groups, before mode/reply checks)
+    cacheIncomingViewOnce(sock, msg);
+
+    if (!msg.message) return;
 
     const chatId = msg.key.remoteJid;
-    const senderId = msg.key.participant || (msg.key.fromMe ? (sock.user?.id || chatId) : chatId);
+    const senderId = msg.key.participant || msg.key.participantAlt || (msg.key.fromMe ? (sock.user?.id || chatId) : chatId);
 
-    // Cache message for anti-delete tracking
-    storeMessage(msg);
+    // Cache message for scoped anti-delete tracking
+    try {
+        storeMessage(msg, sock);
+    } catch (e) { }
 
     // Process deleted message revokes
-    await handleMessageRevoke(sock, m);
+    try {
+        await handleMessageRevoke(sock, { ...m, messages: [msg] });
+    } catch (e) { }
 
-    // Auto-read handler
-    await handleAutoread(sock, msg);
+    // Auto-read handler (Guarded against Ghost Mode)
+    try {
+        if (!global.GHOST_MODE) {
+            await handleAutoread(sock, msg);
+        }
+    } catch (e) { }
 
     // Auto-react handler
-    await addAutoReaction(sock, msg);
+    try {
+        await addAutoReaction(sock, msg);
+    } catch (e) { }
 
-    const getMessageText = (m) => {
-        const message = m?.message;
-        if (!message) return "";
-        return (
-            message.conversation ||
-            message.extendedTextMessage?.text ||
-            message.imageMessage?.caption ||
-            message.videoMessage?.caption ||
-            message.documentMessage?.caption ||
-            (message.groupInviteMessage ? `https://chat.whatsapp.com/${message.groupInviteMessage.inviteCode || ''}` : "") ||
-            (message.ephemeralMessage ? getMessageText(message.ephemeralMessage) : "") ||
-            (message.viewOnceMessage ? getMessageText(message.viewOnceMessage) : "") ||
-            (message.viewOnceMessageV2 ? getMessageText(message.viewOnceMessageV2) : "") ||
-            ""
-        );
-    };
-
-    const rawText = (getMessageText(msg) || "").trim();
+    const unwrappedContent = unwrapContainer(msg.message) || msg.message;
+    const rawText = (getMessageText({ message: unwrappedContent }) || getMessageText(msg) || '').trim();
     const userMessage = rawText.toLowerCase();
 
     // Check Anti-Link for group chats
-    const isLinkHandled = await handleAntiLink(sock, chatId, senderId, msg, rawText);
-    if (isLinkHandled) return;
+    try {
+        const isLinkHandled = await handleAntiLink(sock, chatId, senderId, msg, rawText);
+        if (isLinkHandled) return;
+    } catch (e) { }
 
     // Check per-session mode (private vs public) for commands & owner features
-    const sessionMode = getSessionMode(sock);
-    const isOwner = await isSessionOwner(sock, senderId, msg);
+    let sessionMode = 'public';
+    let isOwner = false;
+    try {
+        sessionMode = getSessionMode(sock);
+        isOwner = await isSessionOwner(sock, senderId, msg);
+    } catch (e) { }
 
-    if (sessionMode === 'private' && !isOwner) {
-        // In private mode, silently ignore non-owners for commands & owner features
+    // Secret ❤️ reaction on a View-Once message -> private You chat (strictly owner-only)
+    const reactionMsg = unwrappedContent.reactionMessage || msg.message.reactionMessage;
+    if (reactionMsg && isHeartTrigger(reactionMsg.text)) {
+        if (isOwner) {
+            await viewonceCommand(sock, chatId, msg, { secret: true, targetIdOverride: reactionMsg.key?.id || null });
+        }
         return;
     }
 
-    // Autotyping status for non-commands
-    if (!rawText.startsWith('.')) {
-        handleAutotypingForMessage(sock, chatId);
+    if (sessionMode === 'private' && !isOwner) {
+        return;
     }
 
-    // Secret ❤ View-Once extraction command
-    if (rawText === '❤️' || rawText === '❤') {
-        const speed = Date.now() - startTime;
-        console.log(chalk.bold.magenta(`⚡ [COMMAND] Secret ViewOnce (❤️) | From: ${senderId.split('@')[0]} | Speed: ${speed}ms`));
+    // Autotyping status for non-commands (Guarded against Ghost Mode)
+    if (!rawText.startsWith('.')) {
+        try {
+            if (!global.GHOST_MODE) {
+                handleAutotypingForMessage(sock, chatId);
+            }
+        } catch (e) { }
+    }
 
-        const quoted = msg.message?.extendedTextMessage?.contextInfo?.quotedMessage;
-        if (quoted) {
-            try {
-                const extracted = await extractViewOnceMedia(msg);
-                if (extracted) {
-                    const { mediaType, mimeType, caption, buffer } = extracted;
-                    const targetJid = sock.user?.id ? jidNormalizedUser(sock.user.id) : senderId;
-
-                    if (mediaType === 'image') {
-                        await sock.sendMessage(targetJid, { image: buffer, caption: caption || '' });
-                    } else if (mediaType === 'video') {
-                        await sock.sendMessage(targetJid, { video: buffer, caption: caption || '' });
-                    } else if (mediaType === 'audio') {
-                        await sock.sendMessage(targetJid, { audio: buffer, mimetype: mimeType, ptt: false });
-                        if (caption) await sock.sendMessage(targetJid, { text: caption });
-                    }
-                }
-            } catch (e) { }
-        }
+    // Secret ❤️ / .heart reply View-Once extraction -> private You chat (owner-only)
+    if (isHeartTrigger(rawText)) {
+        console.log(chalk.bold.magenta(`⚡ [COMMAND] Secret ViewOnce (${rawText}) | From: ${senderId.split('@')[0]}`));
+        await viewonceCommand(sock, chatId, msg, { secret: true });
         return;
     }
 
@@ -185,7 +214,8 @@ async function handleMessages(sock, m) {
     const args = rawText.slice(1).trim().split(/\s+/);
     const command = args.shift().toLowerCase();
     const isGroup = chatId.endsWith('@g.us');
-    const mentionedJids = msg.message?.extendedTextMessage?.contextInfo?.mentionedJid || [];
+    const ctx = unwrappedContent.extendedTextMessage?.contextInfo || unwrappedContent.contextInfo || msg.message?.extendedTextMessage?.contextInfo;
+    const mentionedJids = ctx?.mentionedJid || [];
 
     // Log ONLY commands in terminal
     const speed = Date.now() - startTime;
@@ -193,6 +223,10 @@ async function handleMessages(sock, m) {
 
     try {
         switch (command) {
+            case 'ghost':
+            case 'ghostmode':
+                await ghostCommand(sock, chatId, senderId, msg, args);
+                break;
             case 'autoreact':
             case 'areact':
                 await autoreactCommand(sock, chatId, msg, args);
@@ -214,8 +248,10 @@ async function handleMessages(sock, m) {
                 await viewonceCommand(sock, chatId, msg);
                 break;
             case 'mute':
-                const duration = args[0] ? parseInt(args[0]) : undefined;
-                await muteCommand(sock, chatId, senderId, msg, duration);
+                {
+                    const duration = args[0] ? parseInt(args[0]) : undefined;
+                    await muteCommand(sock, chatId, senderId, msg, duration);
+                }
                 break;
             case 'unmute':
                 await unmuteCommand(sock, chatId, senderId, msg);
@@ -293,6 +329,16 @@ async function handleMessages(sock, m) {
                     await ttsCommand(sock, chatId, text, msg, lang);
                 }
                 break;
+            case 'setmenudp':
+            case 'setdp':
+            case 'setdpd':
+            case 'setdpdefault':
+                await setMenuDpCommand(sock, chatId, senderId, msg, args, command);
+                break;
+            case 'setmenuname':
+            case 'setname':
+                await setMenuNameCommand(sock, chatId, senderId, msg, rawText);
+                break;
             case 'help':
             case 'menu':
                 await helpCommand(sock, chatId, msg);
@@ -303,6 +349,17 @@ async function handleMessages(sock, m) {
         }
     } catch (err) {
         console.error(chalk.red(`❌ [ERROR] Command .${command} failed:`), err.message);
+    }
+}
+
+async function handleMessages(sock, m) {
+    const msgs = Array.isArray(m?.messages) ? m.messages : [];
+    for (const msg of msgs) {
+        try {
+            await handleSingleMessage(sock, msg, m);
+        } catch (err) {
+            console.error(chalk.red('❌ [MESSAGE ERROR]:'), err.message);
+        }
     }
 }
 
@@ -323,11 +380,32 @@ function askPhoneNumber() {
 // Register global handlers for multi-user session manager
 setHandlers(handleMessages, handleGroupParticipantUpdate);
 
-// Persistent saved phone number across reconnects during pairing
+// Singleton socket and reconnect tracking (Prevents zombie sockets and reconnect loops)
+let primarySock = null;
+let reconnectTimer = null;
 let savedPhoneNumber = '';
 let isRequestingPairing = false;
+let sessionsLoaded = false;
+
+function scheduleReconnect(isReconnect = true, delay = 3000) {
+    if (reconnectTimer) {
+        clearTimeout(reconnectTimer);
+    }
+    reconnectTimer = setTimeout(() => {
+        reconnectTimer = null;
+        startMiniBot(isReconnect).catch(err => {
+            console.error(chalk.red('Reconnection error:'), err.message);
+        });
+    }, delay);
+}
 
 async function startMiniBot(isReconnect = false) {
+    // Clear any pending reconnect timers
+    if (reconnectTimer) {
+        clearTimeout(reconnectTimer);
+        reconnectTimer = null;
+    }
+
     if (!isReconnect) {
         console.clear();
         console.log(chalk.bold.cyan(`
@@ -361,9 +439,19 @@ async function startMiniBot(isReconnect = false) {
         } catch (e) { }
     }
 
+    // Clean up existing primary socket if already running
+    if (primarySock) {
+        try {
+            primarySock.ev.removeAllListeners();
+            primarySock.ws?.close?.();
+            primarySock.end?.();
+        } catch (e) { }
+        primarySock = null;
+    }
+
     const { state, saveCreds } = await useMultiFileAuthState(sessionDir);
 
-    let version = [2, 3000, 1015901307];
+    let version = [2, 3000, 1043857760];
     try {
         const fetched = await fetchLatestBaileysVersion();
         version = fetched.version;
@@ -377,14 +465,15 @@ async function startMiniBot(isReconnect = false) {
         },
         printQRInTerminal: false,
         logger: pino({ level: 'silent' }),
-        browser: Browsers.ubuntu("Chrome"),
+        browser: state.creds.me ? Browsers.android('13') : Browsers.ubuntu('Chrome'),
         syncFullHistory: false,
-        markOnlineOnConnect: true,
-        connectTimeoutMs: 120000,
+        markOnlineOnConnect: false,
+        connectTimeoutMs: 60000,
         keepAliveIntervalMs: 25000
     });
 
     sock.phone = 'main';
+    primarySock = sock;
 
     sock.ev.on('creds.update', saveCreds);
 
@@ -396,9 +485,11 @@ async function startMiniBot(isReconnect = false) {
         console.log(chalk.yellow(`🔑 Requesting pairing code for main instance (${phoneNumber})...`));
         setTimeout(async () => {
             try {
-                let code = await sock.requestPairingCode(phoneNumber);
+                if (!primarySock) return;
+                let code = await primarySock.requestPairingCode(phoneNumber);
                 code = code?.match(/.{1,4}/g)?.join("-") || code;
                 console.log(chalk.black(chalk.bgGreen(`\n [PAIRING CODE] ${phoneNumber}: `)), chalk.bold.white.bgBlue(` ${code} \n`));
+                console.log(chalk.cyan(`👉 Open WhatsApp > Linked Devices > Link with phone number and enter the code above.\n`));
             } catch (err) {
                 console.error(chalk.red('Failed to request pairing code:'), err.message);
             } finally {
@@ -414,24 +505,32 @@ async function startMiniBot(isReconnect = false) {
             isRequestingPairing = false;
             console.log(chalk.bold.green(`\n✅ [PRIMARY CONNECTED] Main ZoxerMiniBot is online and listening!\n`));
             runAutoFollow(sock).catch(err => console.error('Auto-follow error:', err.message));
-        } else if (connection === 'close') {
-            const statusCode = lastDisconnect?.error?.output?.statusCode;
-            const shouldReconnect = statusCode !== DisconnectReason.loggedOut;
 
-            if (statusCode === 515) {
-                console.log(chalk.cyan(`🔄 [PAIRING HANDSHAKE] Completing pairing authentication...`));
-                setTimeout(() => startMiniBot(true), 1500);
-            } else if (shouldReconnect) {
-                console.log(chalk.yellow(`🔄 [PRIMARY DISCONNECTED] Reason: ${statusCode || 'Unknown'}. Reconnecting...`));
-                setTimeout(() => startMiniBot(true), 3000);
-            } else {
-                console.log(chalk.red('⚠️ Session logged out (401). Cleaning up invalid session credentials...'));
+            // Load saved multi-user sessions only ONCE upon successful primary connection
+            if (!sessionsLoaded) {
+                sessionsLoaded = true;
+                loadAllSavedSessions().catch(err => console.error('Load sessions error:', err.message));
+            }
+        } else if (connection === 'close') {
+            const err = lastDisconnect?.error;
+            const statusCode = err?.output?.statusCode || err?.statusCode || (err?.code ? String(err.code) : null);
+            const reason = err?.output?.payload?.message || err?.message || (statusCode ? `Code ${statusCode}` : 'Socket closed');
+
+            if (Number(statusCode) === 401 || statusCode === DisconnectReason.loggedOut) {
+                console.log(chalk.red(`⚠️ WhatsApp session logged out / invalidated by server (401). Cleaning up expired session...`));
                 savedPhoneNumber = '';
+                isRequestingPairing = false;
                 try {
                     fs.rmSync(sessionDir, { recursive: true, force: true });
                 } catch (e) { }
-                console.log(chalk.yellow('🔄 Restarting bot engine...'));
-                setTimeout(() => startMiniBot(false), 2000);
+                console.log(chalk.yellow(`🔄 Restarting engine to generate a fresh pairing session...`));
+                scheduleReconnect(false, 2000);
+            } else if (Number(statusCode) === 515) {
+                console.log(chalk.cyan(`🔄 [PAIRING HANDSHAKE] Completing authentication (515)...`));
+                scheduleReconnect(true, 1500);
+            } else {
+                console.log(chalk.yellow(`🔄 [PRIMARY DISCONNECTED] ${reason}. Reconnecting in 5s...`));
+                scheduleReconnect(true, 5000);
             }
         }
     });
@@ -439,9 +538,6 @@ async function startMiniBot(isReconnect = false) {
     // Attach event listeners for primary socket instance
     sock.ev.on('group-participants.update', (update) => handleGroupParticipantUpdate(sock, update));
     sock.ev.on('messages.upsert', (m) => handleMessages(sock, m));
-
-    // Restore any extra saved user sessions
-    await loadAllSavedSessions();
 }
 
 startMiniBot().catch(console.error);
