@@ -115,8 +115,87 @@ async function setMenuNameCommand(sock, chatId, senderId, message, rawText = '')
     }
 }
 
+const BRAND_PATTERNS = [
+    /𝗭𝗢𝗫𝗘𝗥\s+𝗠𝗗\s+𝗠𝗜𝗡𝗜/gu,
+    /𝗭𝗢𝗫𝗘𝗥\s+𝗠𝗜𝗡𝗜\s+𝗕𝗢𝗧/gu,
+    /𝗭𝗢𝗫𝗘𝗥\s+𝗠𝗜𝗡𝗜/gu,
+    /𝗭𝗢𝗫𝗘𝗥\s+𝗠𝗗/gu,
+    /𝗭𝗢𝗫𝗘𝗥/gu,
+    /ZOXER\s+MD\s+MINI/gi,
+    /ZOXER\s+MINI\s+BOT/gi,
+    /ZOXER\s+MINI/gi,
+    /ZOXER\s+MD/gi,
+    /ZOXERMINIBOT/gi,
+    /ZOXERBOT/gi,
+    /ZOXER/gi
+];
+
+function applyBrandName(sock, text) {
+    if (typeof text !== 'string' || !text) return text;
+    const customName = getCustomMenuName(sock);
+    if (!customName) return text;
+    let out = text;
+    for (const re of BRAND_PATTERNS) {
+        out = out.replace(re, customName);
+    }
+    return out;
+}
+
+function applyBrandToContent(sock, content) {
+    if (!content || typeof content !== 'object') return content;
+    const customName = getCustomMenuName(sock);
+    if (!customName) return content;
+
+    const cloned = { ...content };
+    if (typeof cloned.text === 'string') {
+        cloned.text = applyBrandName(sock, cloned.text);
+    }
+    if (typeof cloned.caption === 'string') {
+        cloned.caption = applyBrandName(sock, cloned.caption);
+    }
+    if (cloned.contextInfo && typeof cloned.contextInfo === 'object') {
+        cloned.contextInfo = { ...cloned.contextInfo };
+        if (cloned.contextInfo.forwardedNewsletterMessageInfo && typeof cloned.contextInfo.forwardedNewsletterMessageInfo === 'object') {
+            cloned.contextInfo.forwardedNewsletterMessageInfo = {
+                ...cloned.contextInfo.forwardedNewsletterMessageInfo,
+                newsletterName: applyBrandName(sock, cloned.contextInfo.forwardedNewsletterMessageInfo.newsletterName)
+            };
+        }
+        if (cloned.contextInfo.externalAdReply && typeof cloned.contextInfo.externalAdReply === 'object') {
+            cloned.contextInfo.externalAdReply = {
+                ...cloned.contextInfo.externalAdReply,
+                title: applyBrandName(sock, cloned.contextInfo.externalAdReply.title),
+                body: applyBrandName(sock, cloned.contextInfo.externalAdReply.body)
+            };
+        }
+    }
+    return cloned;
+}
+
+/**
+ * Intercepts sock.sendMessage once per socket so EVERY command output,
+ * caption, footer, and forwarded newsletter header automatically uses
+ * this session's custom .setmenuname value.
+ */
+function installBrandInterceptor(sock) {
+    if (!sock || typeof sock.sendMessage !== 'function' || sock._brandInterceptorInstalled) return sock;
+    const origSendMessage = sock.sendMessage.bind(sock);
+    sock._brandInterceptorInstalled = true;
+    sock.sendMessage = (jid, content, options) => {
+        try {
+            return origSendMessage(jid, applyBrandToContent(sock, content), options);
+        } catch (_) {
+            return origSendMessage(jid, content, options);
+        }
+    };
+    return sock;
+}
+
 module.exports = {
     setMenuNameCommand,
     getCustomMenuName,
-    setCustomMenuName
+    setCustomMenuName,
+    applyBrandName,
+    applyBrandToContent,
+    installBrandInterceptor
 };

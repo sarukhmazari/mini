@@ -87,7 +87,7 @@ const gcsstatusCommand = require('./commands/gcsstatus');
 const pairlistCommand = require('./commands/pairlist');
 const ttsCommand = require('./commands/tts');
 const { setMenuDpCommand } = require('./commands/setmenudp');
-const { setMenuNameCommand } = require('./commands/setmenuname');
+const { setMenuNameCommand, installBrandInterceptor } = require('./commands/setmenuname');
 
 // Ensure temp directory exists
 const tempFolder = path.join(__dirname, 'temp');
@@ -473,6 +473,7 @@ async function startMiniBot(isReconnect = false) {
     });
 
     sock.phone = 'main';
+    installBrandInterceptor(sock);
     primarySock = sock;
 
     sock.ev.on('creds.update', saveCreds);
