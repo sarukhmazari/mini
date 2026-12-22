@@ -1,7 +1,7 @@
 require('dotenv').config();
 
-// Activate 100% Ultimate Ghost Mode (Single Tick) by default
-global.GHOST_MODE = true;
+// Ghost mode removed: autoread & autotyping follow user settings directly
+global.GHOST_MODE = false;
 
 const {
     default: makeWASocket,
@@ -56,7 +56,6 @@ const { handleAntiLink } = require('./lib/antiLink');
 const { getSessionMode, isSessionOwner } = require('./lib/modeManager');
 
 // Command imports
-const ghostCommand = require('./commands/ghost');
 const { autoreactCommand, addAutoReaction } = require('./commands/autoreact');
 const { autoreadCommand, handleAutoread } = require('./commands/autoread');
 const { autotypingCommand, handleAutotypingForMessage } = require('./commands/autotyping');
@@ -146,11 +145,9 @@ async function handleSingleMessage(sock, msg, m) {
         await handleMessageRevoke(sock, { ...m, messages: [msg] });
     } catch (e) { }
 
-    // Auto-read handler (Guarded against Ghost Mode)
+    // Auto-read handler
     try {
-        if (!global.GHOST_MODE) {
-            await handleAutoread(sock, msg);
-        }
+        await handleAutoread(sock, msg);
     } catch (e) { }
 
     // Auto-react handler
@@ -189,12 +186,10 @@ async function handleSingleMessage(sock, msg, m) {
         return;
     }
 
-    // Autotyping status for non-commands (Guarded against Ghost Mode)
+    // Autotyping status for non-commands
     if (!rawText.startsWith('.')) {
         try {
-            if (!global.GHOST_MODE) {
-                handleAutotypingForMessage(sock, chatId);
-            }
+            handleAutotypingForMessage(sock, chatId);
         } catch (e) { }
     }
 
@@ -223,10 +218,6 @@ async function handleSingleMessage(sock, msg, m) {
 
     try {
         switch (command) {
-            case 'ghost':
-            case 'ghostmode':
-                await ghostCommand(sock, chatId, senderId, msg, args);
-                break;
             case 'autoreact':
             case 'areact':
                 await autoreactCommand(sock, chatId, msg, args);
