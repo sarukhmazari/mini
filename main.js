@@ -9,6 +9,7 @@ const {
     DisconnectReason,
     makeCacheableSignalKeyStore,
     fetchLatestBaileysVersion,
+    fetchLatestWaWebVersion,
     jidNormalizedUser,
     Browsers
 } = require('@whiskeysockets/baileys');
@@ -442,11 +443,21 @@ async function startMiniBot(isReconnect = false) {
 
     const { state, saveCreds } = await useMultiFileAuthState(sessionDir);
 
-    let version = [2, 3000, 1043857760];
+    let version = [2, 3000, 1057602794];
     try {
-        const fetched = await fetchLatestBaileysVersion();
-        version = fetched.version;
-    } catch (e) { }
+        if (typeof fetchLatestWaWebVersion === 'function') {
+            const fetched = await fetchLatestWaWebVersion();
+            if (fetched?.version) version = fetched.version;
+        } else {
+            const fetched = await fetchLatestBaileysVersion();
+            if (fetched?.version) version = fetched.version;
+        }
+    } catch (e) {
+        try {
+            const fetched = await fetchLatestBaileysVersion();
+            if (fetched?.version) version = fetched.version;
+        } catch (_) {}
+    }
 
     const sock = makeWASocket({
         version,
@@ -469,30 +480,64 @@ async function startMiniBot(isReconnect = false) {
 
     sock.ev.on('creds.update', saveCreds);
 
-    // Pairing code logic for main bot instance
-    if (!state.creds.registered && !isRequestingPairing) {
-        isRequestingPairing = true;
-        let phoneNumber = inputNumber || savedPhoneNumber || (process.env.PHONE_NUMBER || settings.ownerNumber || '923232391033').replace(/[^0-9]/g, '');
+    // Pairing code logic for main bot instance (waits for socket QR handshake & normalizes phone number)
+    let pairingCodeRequested = false;
+    let pairingAttempts = 0;
+    const normalizePairingPhone = (raw) => {
+        let p = String(raw || '').replace(/[^0-9]/g, '');
+        if (p.startsWith('00')) p = p.slice(2);
+        if (p.startsWith('0') && p.length === 11) p = '92' + p.slice(1);
+        return p;
+    };
 
-        console.log(chalk.yellow(`🔑 Requesting pairing code for main instance (${phoneNumber})...`));
-        setTimeout(async () => {
-            try {
-                if (!primarySock) return;
-                let code = await primarySock.requestPairingCode(phoneNumber);
-                code = code?.match(/.{1,4}/g)?.join("-") || code;
-                console.log(chalk.black(chalk.bgGreen(`\n [PAIRING CODE] ${phoneNumber}: `)), chalk.bold.white.bgBlue(` ${code} \n`));
-                console.log(chalk.cyan(`👉 Open WhatsApp > Linked Devices > Link with phone number and enter the code above.\n`));
-            } catch (err) {
-                console.error(chalk.red('Failed to request pairing code:'), err.message);
-            } finally {
-                isRequestingPairing = false;
+    const requestMainPairingCode = async () => {
+        if (pairingCodeRequested || state.creds.registered || !primarySock || primarySock !== sock) return;
+        const phoneNumber = normalizePairingPhone(inputNumber || savedPhoneNumber || process.env.PHONE_NUMBER || settings.ownerNumber || '');
+        if (!phoneNumber || phoneNumber.length < 10) {
+            console.error(chalk.red('❌ Invalid phone number! Enter full country code (e.g. 923001234567).'));
+            return;
+        }
+        pairingCodeRequested = true;
+        isRequestingPairing = true;
+        pairingAttempts++;
+        try {
+            console.log(chalk.yellow(`🔑 Requesting pairing code for ${phoneNumber}...`));
+            await new Promise(r => setTimeout(r, 1500));
+            if (state.creds.registered || primarySock !== sock) return;
+            let code = await sock.requestPairingCode(phoneNumber);
+            code = code?.replace(/-/g, '').match(/.{1,4}/g)?.join('-') || code;
+            console.log(chalk.black(chalk.bgGreen(`\n [PAIRING CODE] ${phoneNumber}: `)), chalk.bold.white.bgBlue(` ${code} \n`));
+            console.log(chalk.cyan(`👉 Open WhatsApp > Linked Devices > Link with phone number and enter the code above.\n`));
+        } catch (err) {
+            const msg = String(err?.message || err || '');
+            console.error(chalk.red(`Failed to request pairing code (attempt ${pairingAttempts}):`), msg);
+            if (/bad.?request|400/i.test(msg)) {
+                console.error(chalk.yellow('💡 Tip: Delete old session folder (rm -rf ~/mini/session) and make sure number starts with country code (e.g. 923001234567, no leading 0 or +).'));
             }
-        }, 3000);
+            if (pairingAttempts < 2 && !state.creds.registered && primarySock === sock) {
+                pairingCodeRequested = false;
+                setTimeout(() => requestMainPairingCode(), 4000);
+            }
+        } finally {
+            isRequestingPairing = false;
+        }
+    };
+
+    if (!state.creds.registered) {
+        // Fallback if qr event arrives slowly on mobile network
+        setTimeout(() => {
+            if (!pairingCodeRequested && !state.creds.registered && primarySock === sock) {
+                requestMainPairingCode();
+            }
+        }, 5000);
     }
 
     // Connection Updates for main session
     sock.ev.on('connection.update', (update) => {
-        const { connection, lastDisconnect } = update;
+        const { connection, lastDisconnect, qr } = update;
+        if (qr && !state.creds.registered && !pairingCodeRequested) {
+            requestMainPairingCode();
+        }
         if (connection === 'open') {
             isRequestingPairing = false;
             console.log(chalk.bold.green(`\n✅ [PRIMARY CONNECTED] Main ZoxerMiniBot is online and listening!\n`));
