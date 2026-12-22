@@ -534,6 +534,7 @@ async function startMiniBot(isReconnect = false) {
 
     // Connection Updates for main session
     sock.ev.on('connection.update', (update) => {
+        if (primarySock !== sock) return; // Ignore stale closed sockets
         const { connection, lastDisconnect, qr } = update;
         if (qr && !state.creds.registered && !pairingCodeRequested) {
             requestMainPairingCode();
@@ -553,7 +554,22 @@ async function startMiniBot(isReconnect = false) {
             const statusCode = err?.output?.statusCode || err?.statusCode || (err?.code ? String(err.code) : null);
             const reason = err?.output?.payload?.message || err?.message || (statusCode ? `Code ${statusCode}` : 'Socket closed');
 
-            if (Number(statusCode) === 401 || statusCode === DisconnectReason.loggedOut) {
+            if (Number(statusCode) === 515 || statusCode === DisconnectReason.restartRequired) {
+                console.log(chalk.cyan(`🔄 [PAIRING HANDSHAKE] Completing authentication (515) & switching to Android 13...`));
+                scheduleReconnect(true, 1000);
+            } else if (!state.creds.registered) {
+                // Never loop requestPairingCode() on a half-paired creds.json (causes 400 bad-request & rate limits)
+                isRequestingPairing = false;
+                if (pairingCodeRequested) {
+                    console.log(chalk.yellow(`\n⚠️ Pairing connection closed (${reason}) before code was linked.`));
+                    console.log(chalk.cyan(`👉 Enter the code immediately after it appears (or run "rm -rf session && npm start" for a fresh code).\n`));
+                    try { fs.rmSync(sessionDir, { recursive: true, force: true }); } catch (_) {}
+                    process.exit(0);
+                } else {
+                    console.log(chalk.yellow(`🔄 [PAIRING CONNECT] ${reason}. Retrying connection in 5s...`));
+                    scheduleReconnect(true, 5000);
+                }
+            } else if (Number(statusCode) === 401 || statusCode === DisconnectReason.loggedOut) {
                 console.log(chalk.red(`⚠️ WhatsApp session logged out / invalidated by server (401). Cleaning up expired session...`));
                 savedPhoneNumber = '';
                 isRequestingPairing = false;
@@ -562,9 +578,6 @@ async function startMiniBot(isReconnect = false) {
                 } catch (e) { }
                 console.log(chalk.yellow(`🔄 Restarting engine to generate a fresh pairing session...`));
                 scheduleReconnect(false, 2000);
-            } else if (Number(statusCode) === 515) {
-                console.log(chalk.cyan(`🔄 [PAIRING HANDSHAKE] Completing authentication (515)...`));
-                scheduleReconnect(true, 1500);
             } else {
                 console.log(chalk.yellow(`🔄 [PRIMARY DISCONNECTED] ${reason}. Reconnecting in 5s...`));
                 scheduleReconnect(true, 5000);
