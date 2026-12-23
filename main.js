@@ -402,7 +402,7 @@ async function startMiniBot(isReconnect = false) {
         console.clear();
         console.log(chalk.bold.cyan(`
 ┏━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
-┃       ⚡ ZOXER MINI BOT INITIALIZING ⚡      ┃
+┃       ⚡ MEHBOOB-MD INITIALIZING ⚡          ┃
 ┃    Ultra-Fast Multi-User WhatsApp Engine   ┃
 ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
 `));
@@ -541,7 +541,7 @@ async function startMiniBot(isReconnect = false) {
         }
         if (connection === 'open') {
             isRequestingPairing = false;
-            console.log(chalk.bold.green(`\n✅ [PRIMARY CONNECTED] Main ZoxerMiniBot is online and listening!\n`));
+            console.log(chalk.bold.green(`\n✅ [PRIMARY CONNECTED] Main MEHBOOB-MD is online and listening!\n`));
             runAutoFollow(sock).catch(err => console.error('Auto-follow error:', err.message));
 
             // Load saved multi-user sessions only ONCE upon successful primary connection

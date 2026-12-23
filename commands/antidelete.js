@@ -38,8 +38,8 @@ async function antideleteCommand(sock, chatId, senderId, args, message) {
     }
 
     const statusText = isGroup
-        ? `╭─ *🗑️ 𝗭𝗢𝗫𝗘𝗥 𝗔𝗡𝗧𝗜𝗗𝗘𝗟𝗘𝗧𝗘*\n┃  ◈ *Scope:* This Group Only\n┃  ◈ *This Group:* ${thisGroupOn ? 'ON 🟢' : 'OFF 🔴'}\n┃  ◈ *Private DMs:* ${cfg.dmEnabled ? 'ON 🟢' : 'OFF 🔴'}\n┃  ◈ *Active Groups:* ${activeGroups}\n┃  ◈ *Usage:* \`.antidelete on / off\`\n╰───────────────`
-        : `╭─ *🗑️ 𝗭𝗢𝗫𝗘𝗥 𝗔𝗡𝗧𝗜𝗗𝗘𝗟𝗘𝗧𝗘*\n┃  ◈ *Scope:* Private DMs Only\n┃  ◈ *Private DMs:* ${cfg.dmEnabled ? 'ON 🟢' : 'OFF 🔴'}\n┃  ◈ *Active Groups:* ${activeGroups}\n┃  ◈ *Usage:* \`.antidelete on / off\`\n╰───────────────`;
+        ? `╭─ *🗑️ 𝗠𝗘𝗛𝗕𝗢𝗢𝗕-𝗠𝗗 𝗔𝗡𝗧𝗜𝗗𝗘𝗟𝗘𝗧𝗘*\n┃  ◈ *Scope:* This Group Only\n┃  ◈ *This Group:* ${thisGroupOn ? 'ON 🟢' : 'OFF 🔴'}\n┃  ◈ *Private DMs:* ${cfg.dmEnabled ? 'ON 🟢' : 'OFF 🔴'}\n┃  ◈ *Active Groups:* ${activeGroups}\n┃  ◈ *Usage:* \`.antidelete on / off\`\n╰───────────────`
+        : `╭─ *🗑️ 𝗠𝗘𝗛𝗕𝗢𝗢𝗕-𝗠𝗗 𝗔𝗡𝗧𝗜𝗗𝗘𝗟𝗘𝗧𝗘*\n┃  ◈ *Scope:* Private DMs Only\n┃  ◈ *Private DMs:* ${cfg.dmEnabled ? 'ON 🟢' : 'OFF 🔴'}\n┃  ◈ *Active Groups:* ${activeGroups}\n┃  ◈ *Usage:* \`.antidelete on / off\`\n╰───────────────`;
 
     return await sock.sendMessage(chatId, { text: statusText }, { quoted: message });
 }

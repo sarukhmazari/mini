@@ -231,7 +231,7 @@ async function resolveViewOnceMedia(sock, quotedId, quotedObj) {
 }
 
 async function sendExtractedMedia(sock, targetChatId, media, quotedMsgForReply = null) {
-    const baseCaption = `👁️ *View-Once Media*\n\n> POWERED BY ZOXER MD`;
+    const baseCaption = `👁️ *View-Once Media*\n\n> POWERED BY MEHBOOB-MD`;
     const sendOpts = quotedMsgForReply ? { quoted: quotedMsgForReply } : undefined;
 
     if (media.mediaType === 'image') {

@@ -5,7 +5,7 @@ const { getCustomMenuDpPath, hasCustomMenuDp } = require('./setmenudp');
 const { getCustomMenuName } = require('./setmenuname');
 
 async function helpCommand(sock, chatId, message) {
-    const botName = getCustomMenuName(sock) || settings.botName || 'ZOXER MD MINI';
+    const botName = getCustomMenuName(sock) || settings.botName || 'MEHBOOB-MD';
     const helpText =
 `╭━━〔 ✦ ${botName} 〕━━╮
 ┃  ◈ 𝗕𝗢𝗧 : ${botName}
@@ -56,7 +56,7 @@ async function helpCommand(sock, chatId, message) {
 ┃  ───◈ .𝗦𝗘𝗧𝗠𝗘𝗡𝗨𝗡𝗔𝗠𝗘 <name>
 ╰━━━━━━━━━━━━━━╯
 
-> POWERED BY ZOXER MD`;
+> POWERED BY MEHBOOB-MD`;
 
     const dpCandidates = [
         ...(hasCustomMenuDp(sock) ? [getCustomMenuDpPath(sock)] : []),
@@ -71,7 +71,7 @@ async function helpCommand(sock, chatId, message) {
         forwardedNewsletterMessageInfo: {
             newsletterJid: settings.newsletterJid || '120363404139113188@newsletter',
             serverMessageId: 100,
-            newsletterName: '✨👑〔 𝗭𝗢𝗫𝗘𝗥 – 𝗢𝗙𝗙𝗜𝗖𝗜𝗔𝗟 〕👑✨'
+            newsletterName: '✨👑〔 𝗠𝗘𝗛𝗕𝗢𝗢𝗕-𝗠𝗗 – 𝗢𝗙𝗙𝗜𝗖𝗜𝗔𝗟 〕👑✨'
         }
     };
 
